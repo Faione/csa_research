@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Clang Static Analyzer 15.0.4 源码调研归档">
+<title>CSA 源码调研归档</title>
+<style>
+/* Hallmark · macrostructure: Index Ledger · tone: technical editorial */
+:root{color-scheme:light;--bg:#f4f1ea;--paper:#fffefa;--ink:#20231f;--muted:#687067;--line:#dcd8ce;--accent:#176b5b;--soft:#e8f2ef;--shadow:0 18px 50px rgba(40,38,31,.09);--body:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 var(--body)}main{width:min(920px,calc(100% - 40px));margin:38px auto 80px;padding:52px 58px 64px;border:1px solid var(--line);border-radius:18px;background:var(--paper);box-shadow:var(--shadow)}.meta{color:var(--muted);font-size:14px}.hero{padding-bottom:38px;border-bottom:1px solid var(--line)}h1{min-width:0;margin:8px 0 18px;overflow-wrap:anywhere;font-size:clamp(34px,6vw,54px);line-height:1.12;letter-spacing:-.04em}p{margin:10px 0}.lead{max-width:66ch;color:var(--muted);font-size:17px}.reports{margin-top:36px}.report{display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:20px;align-items:start;padding:26px 0;border-bottom:1px solid var(--line)}.report:first-child{border-top:1px solid var(--line)}.number{color:var(--accent);font:600 13px/1.5 var(--mono);letter-spacing:.08em}.report h2{margin:0 0 8px;font-size:23px;line-height:1.3}.report p{max-width:60ch;color:var(--muted);font-size:14px}.open{align-self:center;white-space:nowrap;padding:8px 13px;border:1px solid var(--accent);border-radius:7px;background:var(--soft);color:var(--accent);font-weight:650;text-decoration:none}.open:hover{background:var(--accent);color:var(--paper)}.open:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.open:active{transform:translateY(1px)}footer{margin-top:36px;color:var(--muted);font-size:13px}code{padding:.12em .34em;border-radius:4px;background:#f0eee7;font:13px/1.5 var(--mono)}@media(max-width:700px){main{width:100%;margin:0;padding:34px 20px 50px;border:0;border-radius:0;box-shadow:none}.report{grid-template-columns:1fr;gap:7px}.open{justify-self:start}.number{margin-bottom:2px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.open:active{transform:none}}
+</style>
+</head>
+<body><main>
+<header class="hero"><div class="meta">Clang 15.0.4 · Static Analyzer · 源码调研归档</div><h1>CSA 源码研究</h1><p class="lead">基于 Clang 15.0.4 源码，对 Clang Static Analyzer 的路径敏感分析框架及 <code>unix.Malloc</code> 内存泄漏实现进行系统梳理。</p></header>
+<section class="reports" aria-label="研究报告">
+<article class="report"><div class="number">REPORT 01</div><div><h2>CSA 框架功能与架构分析</h2><p>从前端接入、符号执行、ExplodedGraph、ProgramState、Checker 回调、跨过程分析到路径诊断，建立 CSA 的完整源码视图。</p></div><a class="open" href="CSA-framework-analysis.html">阅读报告</a></article>
+<article class="report"><div class="number">REPORT 02</div><div><h2><code>unix.Malloc</code> 内存泄漏实现原理</h2><p>追踪动态内存状态建模、dead symbol、pointer escape、realloc、报告去重及 BugReporter 路径生成机制。</p></div><a class="open" href="unix_malloc_leak_implementation_research.html">阅读报告</a></article>
+</section>
+<footer>源码基线：<code>llvm-project-clang-15.0.4/clang</code></footer>
+</main></body>
+</html>

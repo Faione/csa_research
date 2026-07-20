@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="基于 Clang 15.0.4 源码的 CSA unix.Malloc 内存泄漏实现原理调研">
+<title>CSA unix.Malloc 内存泄漏实现原理调研</title>
+<style>
+:root{color-scheme:light;--bg:#f4f1ea;--paper:#fffefa;--ink:#20231f;--muted:#687067;--line:#dcd8ce;--accent:#176b5b;--code:#f0eee7;--shadow:0 18px 50px rgba(40,38,31,.09)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.layout{display:grid;grid-template-columns:260px minmax(0,880px);gap:34px;max-width:1220px;margin:0 auto;padding:38px 24px 80px}.toc{position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;padding:22px 18px;border:1px solid var(--line);border-radius:14px;background:rgba(255,254,250,.72);backdrop-filter:blur(10px)}
+.toc strong{display:block;margin-bottom:12px;color:var(--accent);font-size:13px;letter-spacing:.12em}.toc a{display:block;padding:5px 0;color:var(--muted);font-size:13px;line-height:1.45;text-decoration:none}.toc a:hover{color:var(--accent)}
+main{min-width:0;padding:48px 58px 70px;border:1px solid var(--line);border-radius:18px;background:var(--paper);box-shadow:var(--shadow)}h1{margin:0 0 34px;font-size:clamp(30px,5vw,46px);line-height:1.18;letter-spacing:-.035em}h2{margin:54px 0 16px;padding-top:12px;border-top:1px solid var(--line);font-size:25px;line-height:1.3}h3{margin:34px 0 10px;font-size:19px}h2,h3{scroll-margin-top:24px}.anchor{margin-left:.4em;color:transparent;text-decoration:none;font-weight:400}h2:hover .anchor,h3:hover .anchor{color:#a8b7b1}p{margin:12px 0}a{color:var(--accent)}strong{font-weight:650}ul,ol{padding-left:1.45em}li{margin:.35em 0}blockquote{margin:20px 0;padding:4px 20px;border-left:3px solid var(--accent);color:var(--muted)}
+code{padding:.13em .35em;border-radius:5px;background:var(--code);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}pre{overflow:auto;margin:20px 0;padding:18px 20px;border:1px solid #dedbd2;border-radius:10px;background:#262a27;color:#ecf0eb;line-height:1.55}pre code{padding:0;background:none;color:inherit}table{display:block;overflow:auto;width:100%;margin:20px 0;border-collapse:collapse;font-size:14px}th,td{padding:10px 13px;border:1px solid var(--line);text-align:left;vertical-align:top}th{background:var(--code)}hr{border:0;border-top:1px solid var(--line)}
+.diagram{container-type:inline-size;margin:clamp(18px,4vw,28px) 0 clamp(26px,5vw,38px);padding:clamp(14px,3.5vw,24px);border:1px solid var(--line);border-radius:14px;background:#fbfaf5}.diagram-title{margin:0 0 4px;font-size:clamp(15px,2.4vw,18px);font-weight:650;line-height:1.35}.diagram-note{margin:0 0 clamp(14px,3vw,20px);color:var(--muted);font-size:clamp(12px,1.8vw,14px);line-height:1.55}.arch{display:grid;gap:10px}.arch-row{display:grid;grid-template-columns:minmax(7rem,18%) 1fr;gap:clamp(8px,2vw,14px);align-items:stretch}.arch-label{display:flex;align-items:center;color:var(--muted);font-size:clamp(11px,1.6vw,13px);font-weight:650;letter-spacing:.04em}.arch-boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:8px}.arch-box{display:flex;min-height:clamp(54px,8vw,68px);align-items:center;justify-content:center;padding:clamp(8px,1.8vw,12px);overflow-wrap:anywhere;border:1px solid #cfd7d2;border-radius:9px;background:#fff;text-align:center;font-size:clamp(11px,1.7vw,14px);line-height:1.4}.arch-box.primary{border-color:#7ba99f;background:#e8f2ef;color:#124f44}.arch-box.wide{grid-column:1/-1}.arch-arrow{text-align:center;color:var(--accent);font-size:clamp(16px,3vw,22px);line-height:1}.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,1.4vw,10px);align-items:stretch}.report-flow{grid-template-columns:repeat(3,minmax(0,1fr))}.flow-node{position:relative;display:flex;min-width:0;min-height:clamp(62px,9vw,82px);align-items:center;justify-content:center;padding:clamp(9px,1.8vw,13px);overflow-wrap:anywhere;border:1px solid #cfd7d2;border-radius:9px;background:#fff;text-align:center;font-size:clamp(11px,1.55vw,13px);line-height:1.45}.flow-node.hot{border-color:#7ba99f;background:#e8f2ef;color:#124f44}.flow-arrow{display:none}.flow-node:not(:last-child)::after{content:"→";position:absolute;z-index:2;right:clamp(-12px,-1.5vw,-7px);top:50%;padding:0 2px;transform:translate(50%,-50%);background:#fbfaf5;color:var(--accent);font-size:clamp(14px,2.5vw,20px)}.report-flow .flow-node:nth-child(5)::after{display:none}.decision-grid{display:grid;grid-template-columns:minmax(12rem,.85fr) minmax(16rem,1.4fr);gap:clamp(12px,3vw,24px);align-items:center}.decision{padding:clamp(14px,3vw,20px);border:1px solid #7ba99f;border-radius:999px;background:#e8f2ef;text-align:center;color:#124f44;font-size:clamp(12px,1.8vw,14px)}.outcomes{display:grid;gap:9px}.outcome{padding:clamp(10px,2vw,14px);border-left:4px solid #7c8a84;border-radius:6px;background:#fff;font-size:clamp(12px,1.7vw,14px);line-height:1.55}.outcome.warn{border-left-color:#bd5f42;background:#fff4ef}.outcome.ok{border-left-color:#48866e;background:#edf7f2}.state-svg{display:block;width:100%;height:auto}.state-svg text{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;fill:var(--ink)}.state-svg .muted{fill:var(--muted)}.state-svg .node{fill:#fff;stroke:#aebbb5;stroke-width:1.5}.state-svg .active{fill:#e8f2ef;stroke:#579382;stroke-width:2}.state-svg .terminal{fill:#edf7f2;stroke:#48866e;stroke-width:1.5}.state-svg .warning{fill:#fff1eb;stroke:#bd5f42;stroke-width:2}.state-svg .edge{fill:none;stroke:#77837d;stroke-width:1.5;marker-end:url(#arrow)}.state-svg .danger-edge{stroke:#bd5f42}.state-mobile{display:none}.legend{display:flex;flex-wrap:wrap;gap:clamp(8px,2vw,16px);margin-top:12px;color:var(--muted);font-size:clamp(11px,1.6vw,13px)}.legend span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;background:#aebbb5}.legend .tracked::before{background:#579382}.legend .safe::before{background:#48866e}.legend .leak::before{background:#bd5f42}
+.meta{margin:-20px 0 34px;color:var(--muted);font-size:14px}@media(max-width:900px){.layout{display:block;padding:0}.toc{position:relative;top:auto;max-height:none;margin:16px;border-radius:12px}.toc a{display:none}main{padding:34px clamp(16px,5vw,28px) 60px;border-width:1px 0 0;border-radius:0}h1{font-size:clamp(28px,7vw,36px)}}
+@container (max-width:620px){.arch-row{grid-template-columns:1fr}.arch-label{padding-top:4px}.flow,.report-flow{grid-template-columns:repeat(2,minmax(0,1fr))}.report-flow .flow-node:nth-child(5)::after{display:block}.flow-node:nth-child(3)::after,.flow-node:nth-child(7)::after{display:none}.decision-grid{grid-template-columns:1fr}.state-svg{display:none}.state-mobile{display:grid;gap:8px}.state-step{display:grid;grid-template-columns:minmax(8rem,.85fr) 1.4fr;gap:10px;align-items:center;padding:10px 12px;border-left:4px solid #aebbb5;border-radius:7px;background:#fff;font-size:clamp(12px,2.8vw,14px);line-height:1.45}.state-step.active{border-left-color:#579382;background:#e8f2ef}.state-step.safe{border-left-color:#48866e;background:#edf7f2}.state-step.leak{border-left-color:#bd5f42;background:#fff1eb}.state-step span{color:var(--muted);font-size:.9em}}
+@container (max-width:390px){.arch-boxes,.flow,.report-flow{grid-template-columns:1fr}.flow-node:not(:last-child)::after,.report-flow .flow-node:nth-child(5)::after{display:block;content:"↓";right:50%;top:auto;bottom:-18px;transform:translateX(50%)}.state-step{grid-template-columns:1fr;gap:2px}.decision{border-radius:14px}}
+@media print{body{background:#fff}.layout{display:block;max-width:none;padding:0}.toc{display:none}main{padding:0;border:0;box-shadow:none}h2{break-after:avoid}pre,table{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="目录"><strong>目录</strong><a href="#section-1">1. 调研范围</a>
+<a href="#section-2">2. 核心结论</a>
+<a href="#visual-overview">可视化总览</a>
+<a href="#section-3">3. Checker 注册与复用关系</a>
+<a href="#checker-options">配置参考：Checker 参数</a>
+<a href="#section-4">4. Checker 接入的分析阶段</a>
+<a href="#section-5">5. 内存所有权状态模型</a>
+<a href="#section-8">6. malloc 的建模过程</a>
+<a href="#section-9">7. 路径约束与分配失败</a>
+<a href="#section-10">8. free 的状态转移</a>
+<a href="#section-11">9. Dead symbol 与泄漏判定</a>
+<a href="#section-12">10. Pointer escape 与误报控制</a>
+<a href="#section-13">11. realloc 的特殊处理</a>
+<a href="#section-14">12. 分配点定位与报告去重</a>
+<a href="#section-15">13. PathSensitiveBugReport 的生成</a>
+<a href="#section-18">14. 完整路径示例</a>
+<a href="#section-19">15. 总体调用链</a>
+<a href="#section-20">16. 分析边界</a>
+<a href="#section-21">17. 关键源码索引</a></nav>
+<main><div class="meta">Clang 15.0.4 · Static Analyzer · 源码调研归档</div><h1>Clang Static Analyzer <code>unix.Malloc</code> 内存泄漏实现原理调研</h1>
+<h2 id="section-1">1. 调研范围<a class="anchor" href="#section-1" aria-label="链接到本节">#</a></h2>
+<p>本文基于以下 Clang 15.0.4 源码进行分析：</p>
+<ul>
+<li><code>llvm-project-clang-15.0.4/clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp</code></li>
+<li><code>llvm-project-clang-15.0.4/clang/include/clang/StaticAnalyzer/Checkers/Checkers.td</code></li>
+<li><code>llvm-project-clang-15.0.4/clang/test/Analysis/malloc.c</code></li>
+</ul>
+<p>调研目标是说明 Clang Static Analyzer（CSA）的 <code>unix.Malloc</code> checker 如何对 <code>malloc/free</code> 进行路径敏感建模，以及如何识别并报告内存泄漏。</p>
+<h2 id="section-2">2. 核心结论<a class="anchor" href="#section-2" aria-label="链接到本节">#</a></h2>
+<p><code>unix.Malloc</code> 并不是在函数结束时简单检查 <code>malloc()</code> 和 <code>free()</code> 是否成对出现，而是进行路径敏感的符号执行和所有权状态分析：</p>
+<ol>
+<li>为动态分配的堆对象创建唯一的符号 <code>SymbolRef</code>。</li>
+<li>在不可变的 <code>ProgramState</code> 中记录该符号的内存管理状态。</li>
+<li>沿 ExplodedGraph 的每条可行路径更新状态，例如 <code>Allocated -&gt; Released</code> 或 <code>Allocated -&gt; Escaped</code>。</li>
+<li>当 CSA 判定符号已经不可达，即成为 dead symbol 时，检查它是否仍处于 <code>Allocated</code> 状态。</li>
+<li>如果符号已经不可达、仍需释放且所有权没有转移，则生成内存泄漏报告。</li>
+<li>逆向遍历 ExplodedGraph，找到分配位置、最后的引用变量和关键状态变化，构造路径诊断。</li>
+</ol>
+<p>核心判定条件可以概括为：</p>
+<pre><code class="language-text">符号不可达（dead）
+    &amp;&amp;
+RegionState[symbol] in {Allocated, AllocatedOfSizeZero}
+    &amp;&amp;
+symbol 未被 Released / Relinquished / Escaped
+--------------------------------------------------
+                    内存泄漏
+</code></pre>
+<h2 id="visual-overview">可视化总览<a class="anchor" href="#visual-overview" aria-label="链接到本节">#</a></h2>
+<p>下面四张图从框架、状态、判定和报告链路四个角度串联 <code>unix.Malloc</code> 的实现。</p>
+<section class="diagram" aria-labelledby="arch-title">
+<h3 class="diagram-title" id="arch-title">Checker 框架与 CSA 分工</h3>
+<p class="diagram-note">上层 checker 开关复用同一个 DynamicMemoryModeling 实例；回调把事件转换成 ProgramState，再由符号回收和 BugReporter 完成泄漏判定与诊断。</p>
+<div class="arch">
+  <div class="arch-row"><div class="arch-label">CHECKER 配置层</div><div class="arch-boxes">
+    <div class="arch-box primary">unix.Malloc<br><small>malloc/free 报告</small></div><div class="arch-box">cplusplus.NewDelete</div><div class="arch-box">NewDeleteLeaks</div><div class="arch-box">MismatchedDeallocator</div>
+  </div></div>
+  <div class="arch-arrow">↓</div>
+  <div class="arch-row"><div class="arch-label">公共建模层</div><div class="arch-boxes"><div class="arch-box primary wide"><strong>MallocChecker / DynamicMemoryModeling</strong><br>统一分配、释放、realloc、escape 与错误报告模型</div></div></div>
+  <div class="arch-arrow">↓</div>
+  <div class="arch-row"><div class="arch-label">CSA 回调层</div><div class="arch-boxes">
+    <div class="arch-box">PostCall<br><small>分配 / 释放建模</small></div><div class="arch-box">evalAssume<br><small>路径约束</small></div><div class="arch-box">PointerEscape<br><small>所有权未知</small></div><div class="arch-box primary">DeadSymbols<br><small>泄漏触发点</small></div>
+  </div></div>
+  <div class="arch-arrow">↓</div>
+  <div class="arch-row"><div class="arch-label">路径状态与报告</div><div class="arch-boxes">
+    <div class="arch-box">ExplodedGraph</div><div class="arch-box">ProgramState</div><div class="arch-box">SymbolReaper</div><div class="arch-box">BugReporter + Visitors</div>
+  </div></div>
+</div>
+</section>
+<section class="diagram svg-scroll" aria-labelledby="state-title">
+<h3 class="diagram-title" id="state-title">RefState 所有权状态机</h3>
+<p class="diagram-note">只有 Allocated / AllocatedOfSizeZero 在符号死亡时进入泄漏分支；其余状态表示释放责任已经结束或无法可靠追踪。</p>
+<svg class="state-svg" viewBox="0 0 790 360" role="img" aria-labelledby="state-svg-title state-svg-desc">
+  <title id="state-svg-title">MallocChecker RefState 状态转换图</title><desc id="state-svg-desc">malloc 创建 Allocated 状态。free 转为 Released，所有权转移转为 Relinquished，未知调用转为 Escaped。Allocated 状态的符号死亡时报告泄漏。</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77837d"/></marker></defs>
+  <rect class="node" x="18" y="135" rx="10" width="125" height="58"/><text x="80" y="158" text-anchor="middle" font-size="13">未跟踪</text><text class="muted" x="80" y="177" text-anchor="middle" font-size="11">No state</text>
+  <rect class="active" x="218" y="125" rx="12" width="166" height="78"/><text x="301" y="155" text-anchor="middle" font-size="15">Allocated</text><text class="muted" x="301" y="176" text-anchor="middle" font-size="11">仍负有释放责任</text>
+  <rect class="active" x="218" y="18" rx="12" width="166" height="66"/><text x="301" y="46" text-anchor="middle" font-size="13">AllocatedOfSizeZero</text><text class="muted" x="301" y="66" text-anchor="middle" font-size="11">零长度但仍需跟踪</text>
+  <rect class="terminal" x="520" y="18" rx="10" width="150" height="58"/><text x="595" y="43" text-anchor="middle" font-size="14">Released</text><text class="muted" x="595" y="62" text-anchor="middle" font-size="11">free 成功</text>
+  <rect class="terminal" x="520" y="124" rx="10" width="150" height="58"/><text x="595" y="149" text-anchor="middle" font-size="14">Relinquished</text><text class="muted" x="595" y="168" text-anchor="middle" font-size="11">所有权已转移</text>
+  <rect class="node" x="520" y="230" rx="10" width="150" height="58"/><text x="595" y="255" text-anchor="middle" font-size="14">Escaped</text><text class="muted" x="595" y="274" text-anchor="middle" font-size="11">后续行为未知</text>
+  <rect class="warning" x="218" y="278" rx="12" width="166" height="66"/><text x="301" y="306" text-anchor="middle" font-size="14">Memory leak</text><text class="muted" x="301" y="326" text-anchor="middle" font-size="11">dead + still allocated</text>
+  <path class="edge" d="M143 160 L215 160"/><text class="muted" x="179" y="149" text-anchor="middle" font-size="11">malloc</text><path class="edge" d="M301 124 L301 88"/><text class="muted" x="316" y="106" font-size="11">size == 0</text>
+  <path class="edge" d="M385 143 C435 107 462 57 518 48"/><text class="muted" x="445" y="84" font-size="11">free</text><path class="edge" d="M385 162 L518 154"/><text class="muted" x="451" y="146" text-anchor="middle" font-size="11">ownership_holds / takes</text>
+  <path class="edge" d="M384 181 C440 199 466 246 518 257"/><text class="muted" x="454" y="229" text-anchor="middle" font-size="11">unknown call / escape</text><path class="edge danger-edge" d="M301 204 L301 275"/><text class="muted" x="316" y="244" font-size="11">SymbolReaper: dead</text><path class="edge danger-edge" d="M267 85 C215 135 197 235 263 278"/><text class="muted" x="190" y="220" font-size="11">dead</text>
+</svg>
+<div class="state-mobile" aria-label="小屏幕状态转换说明">
+  <div class="state-step active"><strong>malloc → Allocated</strong><span>创建堆符号，当前路径承担释放责任</span></div>
+  <div class="state-step active"><strong>size == 0</strong><span>转为 AllocatedOfSizeZero，仍继续跟踪</span></div>
+  <div class="state-step safe"><strong>free → Released</strong><span>释放责任结束，dead 时不报告</span></div>
+  <div class="state-step safe"><strong>ownership → Relinquished</strong><span>释放责任交给其他代码</span></div>
+  <div class="state-step"><strong>unknown call → Escaped</strong><span>后续行为不可知，为减少误报不再判泄漏</span></div>
+  <div class="state-step leak"><strong>dead + Allocated → Leak</strong><span>最后引用消失但释放责任仍存在</span></div>
+</div>
+<div class="legend"><span class="tracked">仍被 checker 追踪</span><span class="safe">不构成泄漏</span><span class="leak">产生泄漏报告</span></div>
+</section>
+<section class="diagram" aria-labelledby="decision-title">
+<h3 class="diagram-title" id="decision-title">DeadSymbols 泄漏判定流程</h3>
+<p class="diagram-note">泄漏不是“函数结束且没看见 free”，而是符号已不可达时仍保留释放责任。</p>
+<div class="flow"><div class="flow-node">遍历<br><code>RegionState</code></div><div class="flow-arrow">→</div><div class="flow-node hot"><code>SymReaper.isDead(Sym)</code></div><div class="flow-arrow">→</div><div class="flow-node">读取<br><code>RefState</code></div><div class="flow-arrow">→</div><div class="flow-node hot">判断状态与<br>释放责任</div></div>
+<div class="decision-grid" style="margin-top:16px"><div class="decision"><code>Allocated</code> 或<br><code>AllocatedOfSizeZero</code>？</div><div class="flow-arrow">→</div><div class="outcomes"><div class="outcome warn"><strong>是：</strong>加入 Errors，生成 <code>DeadSymbolsLeak</code> 非致命错误节点并调用 <code>HandleLeak</code></div><div class="outcome ok"><strong>否：</strong><code>Released / Relinquished / Escaped</code> 仅清理状态，不报告</div></div></div>
+</section>
+<section class="diagram" aria-labelledby="report-title">
+<h3 class="diagram-title" id="report-title">从调用事件到路径报告</h3>
+<p class="diagram-note">建模、约束、回收、定位和诊断各自负责一段工作，最终输出带分配点与分支说明的路径敏感报告。</p>
+<div class="flow report-flow"><div class="flow-node"><strong>CallEvent</strong><br>malloc / free / realloc</div><div class="flow-arrow">→</div><div class="flow-node"><strong>ProgramState</strong><br>RegionState + 约束</div><div class="flow-arrow">→</div><div class="flow-node hot"><strong>checkDeadSymbols</strong><br>识别 Allocated + dead</div><div class="flow-arrow">→</div><div class="flow-node"><strong>HandleLeak</strong><br>BugType 与去重</div><div class="flow-arrow">→</div><div class="flow-node"><strong>Visitors</strong><br>分配点和状态变化</div><div class="flow-arrow">→</div><div class="flow-node hot"><strong>BugReporter</strong><br>Potential leak 路径</div></div>
+</section>
+<h2 id="section-3">3. Checker 注册与复用关系<a class="anchor" href="#section-3" aria-label="链接到本节">#</a></h2>
+<p><code>unix.Malloc</code> 在 <code>Checkers.td:526</code> 中定义：</p>
+<pre><code class="language-cpp">def MallocChecker: Checker&lt;&quot;Malloc&quot;&gt;,
+  HelpText&lt;&quot;Check for memory leaks, double free, and use-after-free problems. &quot;
+           &quot;Traces memory managed by malloc()/free().&quot;&gt;,
+  Dependencies&lt;[DynamicMemoryModeling]&gt;,
+  Documentation&lt;HasDocumentation&gt;;
+</code></pre>
+<p>这里存在一层公共模型：</p>
+<ul>
+<li><code>DynamicMemoryModeling</code> 实际注册 <code>MallocChecker</code> C++ 类，负责动态内存状态建模。</li>
+<li><code>unix.Malloc</code> 打开 <code>CK_MallocChecker</code> 开关，使公共模型以 <code>unix.Malloc</code> 的名义产生报告。</li>
+<li><code>cplusplus.NewDelete</code>、<code>cplusplus.NewDeleteLeaks</code>、<code>MismatchedDeallocator</code> 等 checker 复用同一个 <code>MallocChecker</code> 实现。</li>
+</ul>
+<p><code>MallocChecker.cpp:3610</code> 中的注册代码为：</p>
+<pre><code class="language-cpp">void ento::registerDynamicMemoryModeling(CheckerManager &amp;mgr) {
+  auto *checker = mgr.registerChecker&lt;MallocChecker&gt;();
+  ...
+}
+
+REGISTER_CHECKER(MallocChecker)
+REGISTER_CHECKER(NewDeleteChecker)
+REGISTER_CHECKER(NewDeleteLeaksChecker)
+REGISTER_CHECKER(MismatchedDeallocatorChecker)
+</code></pre>
+<p>因此，源码里的 <code>MallocChecker</code> 是多个动态内存 checker 共用的状态建模与报告引擎。</p>
+<h2 id="checker-options">配置参考：<code>unix.Malloc</code> Checker 参数<a class="anchor" href="#checker-options" aria-label="链接到本节">#</a></h2>
+<p>Clang 15.0.4 中，与 <code>unix.Malloc</code> 直接相关的 checker-specific 参数只有两个。它们定义在隐藏的公共依赖 <code>unix.DynamicMemoryModeling</code> 上，而不是定义在 <code>unix.Malloc</code> 自身。因此配置键必须使用完整前缀：</p>
+<pre><code class="language-text">unix.DynamicMemoryModeling:&lt;OptionName&gt;=&lt;value&gt;
+</code></pre>
+<p>写成 <code>unix.Malloc:Optimistic=true</code> 或省略 checker 前缀都不是本版本源码所定义的配置。</p>
+<table>
+<thead><tr><th>配置键</th><th>类型 / 默认值</th><th>成熟度</th><th>作用</th></tr></thead>
+<tbody>
+<tr><td><code>unix.DynamicMemoryModeling:Optimistic</code></td><td>Boolean<br>默认 <code>false</code></td><td><code>InAlpha</code></td><td>设为 <code>true</code> 后，识别带有 <code>ownership_returns</code>、<code>ownership_takes</code>、<code>ownership_holds</code> 属性的用户自定义内存管理函数，并将它们纳入分配、释放和所有权转移建模。</td></tr>
+<tr><td><code>unix.DynamicMemoryModeling:AddNoOwnershipChangeNotes</code></td><td>Boolean<br>默认 <code>true</code></td><td><code>Released</code>，但在帮助中隐藏</td><td>控制泄漏路径报告中是否增加“函数返回时既未释放内存，也未保存指针供以后释放”的补充说明。它只影响诊断路径的备注，不改变是否判定为泄漏。</td></tr>
+</tbody>
+</table>
+
+<h3>Optimistic 的实际影响</h3>
+<p>该选项名称容易造成误解。这里的“乐观”不是放宽所有未知调用，而是相信用户自定义内存管理函数已经通过 Clang ownership attributes 正确声明语义。开启后，下面的函数可以进入 <code>MallocChecker</code> 模型：</p>
+<pre><code class="language-c">void *my_alloc(size_t n)
+    __attribute__((ownership_returns(malloc)));
+
+void my_free(void *p)
+    __attribute__((ownership_takes(malloc, 1)));
+
+void keep_for_later(void *p)
+    __attribute__((ownership_holds(malloc, 1)));
+</code></pre>
+<ul>
+<li><code>ownership_returns(malloc)</code>：返回值作为 <code>AF_Malloc</code> 分配对象跟踪。</li>
+<li><code>ownership_takes(malloc, 1)</code>：第 1 个参数的对象按释放处理。</li>
+<li><code>ownership_holds(malloc, 1)</code>：第 1 个参数的释放责任转移，状态变为 <code>Relinquished</code>。</li>
+</ul>
+<p><strong>建议：</strong>只有项目确实一致地使用这些属性描述自定义 allocator/deallocator 时才开启。该选项在 Clang 15.0.4 中标记为 <code>InAlpha</code>。</p>
+
+<h3>命令行配置方式</h3>
+<p><strong>直接调用 analyzer 的 cc1 接口：</strong></p>
+<pre><code class="language-bash">clang -cc1 source.c \
+  -analyzer-checker=core,unix.Malloc \
+  -analyzer-config unix.DynamicMemoryModeling:Optimistic=true \
+  -analyzer-config unix.DynamicMemoryModeling:AddNoOwnershipChangeNotes=false
+</code></pre>
+<p><strong>通过 Clang Driver 的 <code>--analyze</code>：</strong></p>
+<pre><code class="language-bash">clang --analyze source.c \
+  -Xanalyzer -analyzer-checker=core,unix.Malloc \
+  -Xanalyzer -analyzer-config \
+  -Xanalyzer unix.DynamicMemoryModeling:Optimistic=true \
+  -Xanalyzer -analyzer-config \
+  -Xanalyzer unix.DynamicMemoryModeling:AddNoOwnershipChangeNotes=false
+</code></pre>
+<p><strong>通过传统 <code>scan-build</code>：</strong></p>
+<pre><code class="language-bash">scan-build \
+  -enable-checker unix.Malloc \
+  -analyzer-config 'unix.DynamicMemoryModeling:Optimistic=true,unix.DynamicMemoryModeling:AddNoOwnershipChangeNotes=false' \
+  make
+</code></pre>
+<p><code>scan-build</code> 的多个 analyzer config 使用逗号分隔。直接调用 cc1 时，可以重复传入 <code>-analyzer-config</code>。</p>
+
+<h3>查看当前版本的参数与默认值</h3>
+<pre><code class="language-bash"># 显示已发布的 checker/package 选项
+clang -cc1 -analyzer-checker-option-help
+
+# Optimistic 属于 alpha 选项，需要额外查看 alpha 列表
+clang -cc1 -analyzer-checker-option-help-alpha
+
+# 显示 analyzer 全部配置及当前默认值
+clang -cc1 -analyzer-config-help
+</code></pre>
+<p>Clang 15.0.4 的配置输出中应包含：</p>
+<pre><code class="language-text">unix.DynamicMemoryModeling:AddNoOwnershipChangeNotes = true
+unix.DynamicMemoryModeling:Optimistic = false
+</code></pre>
+
+<h3>推荐配置组合</h3>
+<table>
+<thead><tr><th>场景</th><th>配置</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>普通 C 项目</td><td>保持默认值</td><td>直接建模内置的 <code>malloc/free/calloc/realloc</code> 等函数，诊断信息最完整。</td></tr>
+<tr><td>使用 ownership attributes 的封装库</td><td><code>Optimistic=true</code></td><td>让自定义分配、释放和所有权转移函数参与状态机。</td></tr>
+<tr><td>希望缩短文本路径报告</td><td><code>AddNoOwnershipChangeNotes=false</code></td><td>减少 ownership 未变化的补充 note；不会关闭泄漏 warning。</td></tr>
+<tr><td>CI 中追求稳定行为</td><td>显式写出两个值</td><td>避免升级编译器后默认值或成熟度变化造成报告差异。</td></tr>
+</tbody>
+</table>
+
+<h3>源码对应关系</h3>
+<p>参数定义位于 <code>Checkers.td:499-524</code>，读取位置位于 <code>MallocChecker.cpp:3610-3616</code>：</p>
+<pre><code class="language-cpp">checker-&gt;ShouldIncludeOwnershipAnnotatedFunctions =
+    mgr.getAnalyzerOptions().getCheckerBooleanOption(checker, "Optimistic");
+
+checker-&gt;ShouldRegisterNoOwnershipChangeVisitor =
+    mgr.getAnalyzerOptions().getCheckerBooleanOption(
+        checker, "AddNoOwnershipChangeNotes");
+</code></pre>
+<p><code>Optimistic</code> 最终控制 ownership-annotated call 是否由 <code>isMemCall()</code> 和相关建模逻辑处理；<code>AddNoOwnershipChangeNotes</code> 则控制 <code>HandleLeak()</code> 是否向 <code>PathSensitiveBugReport</code> 注册 <code>NoOwnershipChangeVisitor</code>。</p>
+<h2 id="section-4">4. Checker 接入的分析阶段<a class="anchor" href="#section-4" aria-label="链接到本节">#</a></h2>
+<p><code>MallocChecker</code> 定义于 <code>MallocChecker.cpp:298</code>，订阅了以下回调：</p>
+<pre><code class="language-cpp">Checker&lt;check::DeadSymbols,
+        check::PointerEscape,
+        check::ConstPointerEscape,
+        check::PreStmt&lt;ReturnStmt&gt;,
+        check::EndFunction,
+        check::PreCall,
+        check::PostCall,
+        check::NewAllocator,
+        check::PostStmt&lt;BlockExpr&gt;,
+        check::PostObjCMessage,
+        check::Location,
+        eval::Assume&gt;
+</code></pre>
+<p>与内存泄漏最相关的回调如下：</p>
+<table>
+<thead>
+<tr>
+<th>Callback</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>checkPostCall</code></td>
+<td>识别并建模 <code>malloc/calloc/realloc/free</code> 等函数</td>
+</tr>
+<tr>
+<td><code>evalAssume</code></td>
+<td>根据路径约束处理分配失败和 <code>realloc</code> 失败</td>
+</tr>
+<tr>
+<td><code>checkPointerEscape</code></td>
+<td>指针进入未知代码后，将其标记为 <code>Escaped</code></td>
+</tr>
+<tr>
+<td><code>checkDeadSymbols</code></td>
+<td>最后引用消失时判断对象是否泄漏</td>
+</tr>
+<tr>
+<td><code>MallocBugVisitor</code></td>
+<td>构造从分配点到泄漏点的路径诊断</td>
+</tr>
+</tbody></table>
+<p>真正触发泄漏判定的是 <code>checkDeadSymbols</code>，而不是 <code>checkEndFunction</code>。因此泄漏既可能在函数出口发现，也可能在函数中途覆盖最后一个指针变量时发现。</p>
+<h2 id="section-5">5. 内存所有权状态模型<a class="anchor" href="#section-5" aria-label="链接到本节">#</a></h2>
+<h3 id="section-6">5.1 AllocationFamily<a class="anchor" href="#section-6" aria-label="链接到本节">#</a></h3>
+<p>Checker 使用 <code>AllocationFamily</code> 记录分配方式：</p>
+<pre><code class="language-cpp">enum AllocationFamily {
+  AF_None,
+  AF_Malloc,
+  AF_CXXNew,
+  AF_CXXNewArray,
+  AF_IfNameIndex,
+  AF_Alloca,
+  AF_InnerBuffer
+};
+</code></pre>
+<p>对于 <code>unix.Malloc</code>，主要使用 <code>AF_Malloc</code>，要求使用 <code>free()</code> 家族函数释放。这个字段也用于检测 allocator/deallocator 不匹配，并排除 <code>alloca</code> 对象的泄漏报告。</p>
+<h3 id="section-7">5.2 RefState<a class="anchor" href="#section-7" aria-label="链接到本节">#</a></h3>
+<p>每个被跟踪的堆符号对应一个 <code>RefState</code>，定义于 <code>MallocChecker.cpp:136</code>：</p>
+<pre><code class="language-cpp">class RefState {
+  enum Kind {
+    Allocated,
+    AllocatedOfSizeZero,
+    Released,
+    Relinquished,
+    Escaped
+  };
+
+  const Stmt *S;
+  Kind K;
+  AllocationFamily Family;
+};
+</code></pre>
+<p>各状态含义如下：</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>成为 dead 时报告泄漏</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>Allocated</code></td>
+<td>已分配，当前路径仍负有释放责任</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>AllocatedOfSizeZero</code></td>
+<td>零长度分配，仍作为动态资源跟踪</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>Released</code></td>
+<td>已调用匹配的释放函数</td>
+<td>否</td>
+</tr>
+<tr>
+<td><code>Relinquished</code></td>
+<td>所有权通过 ownership 语义转移</td>
+<td>否</td>
+</tr>
+<tr>
+<td><code>Escaped</code></td>
+<td>指针进入未知代码，无法继续可靠观察</td>
+<td>否</td>
+</tr>
+</tbody></table>
+<p>状态通过下面的宏注册到 <code>ProgramState</code>：</p>
+<pre><code class="language-cpp">REGISTER_MAP_WITH_PROGRAMSTATE(RegionState, SymbolRef, RefState)
+</code></pre>
+<p>其逻辑结构是：</p>
+<pre><code class="language-text">RegionState: SymbolRef -&gt; RefState
+</code></pre>
+<p>由于 ExplodedGraph 的不同节点具有不同的不可变 <code>ProgramState</code>，同一个对象在不同路径上可以分别处于 <code>Allocated</code> 和 <code>Released</code> 状态。</p>
+<h2 id="section-8">6. malloc 的建模过程<a class="anchor" href="#section-8" aria-label="链接到本节">#</a></h2>
+<p><code>checkPostCall()</code> 在 <code>MallocChecker.cpp:1474</code> 中根据函数名和签名查找对应处理函数：</p>
+<pre><code class="language-cpp">if (const CheckFn *Callback = AllocatingMemFnMap.lookup(Call)) {
+  (*Callback)(this, Call, C);
+  return;
+}
+</code></pre>
+<p>内置分配函数表包括 <code>malloc</code>、<code>calloc</code>、<code>valloc</code>、<code>strdup</code>、<code>strndup</code>、<code>kmalloc</code>、<code>g_malloc</code> 等。</p>
+<p>普通 <code>malloc()</code> 最终进入 <code>MallocMemAux()</code>：</p>
+<pre><code class="language-cpp">DefinedSVal RetVal =
+    svalBuilder.getConjuredHeapSymbolVal(CE, LCtx, Count)
+        .castAs&lt;DefinedSVal&gt;();
+
+State = State-&gt;BindExpr(CE, C.getLocationContext(), RetVal);
+State = State-&gt;bindDefaultInitial(RetVal, Init, LCtx);
+State = setDynamicExtent(State, RetVal.getAsRegion(), Size, svalBuilder);
+
+return MallocUpdateRefState(C, CE, State, Family);
+</code></pre>
+<p>该过程完成以下工作：</p>
+<ol>
+<li>为返回的堆对象创建唯一 symbolic heap value。</li>
+<li>将调用表达式绑定到这个符号值。</li>
+<li>建模内存初值：<code>malloc</code> 通常是未定义值，<code>calloc</code> 是零值。</li>
+<li>记录动态内存区域的大小。</li>
+</ol>
+<p>随后 <code>MallocUpdateRefState()</code> 设置：</p>
+<pre><code class="language-cpp">RegionState[Sym] = RefState::getAllocated(AF_Malloc, E);
+</code></pre>
+<p>例如：</p>
+<pre><code class="language-c">char *p = malloc(32);
+</code></pre>
+<p>其抽象状态近似为：</p>
+<pre><code class="language-text">p -&gt; conjured_heap_symbol_$1
+
+RegionState[$1] = {
+    Kind   = Allocated,
+    Family = AF_Malloc,
+    Stmt   = malloc(32)
+}
+</code></pre>
+<p>其中 <code>Stmt</code> 用于后续定位分配点和生成路径说明。</p>
+<h2 id="section-9">7. 路径约束与分配失败<a class="anchor" href="#section-9" aria-label="链接到本节">#</a></h2>
+<p><code>malloc()</code> 返回的符号指针开始时既可能为 NULL，也可能非 NULL。遇到条件判断时，CSA 会拆分路径：</p>
+<pre><code class="language-c">char *p = malloc(32);
+if (!p)
+    return;
+</code></pre>
+<p><code>evalAssume()</code> 在 <code>MallocChecker.cpp:3080</code> 中检查分配符号是否被约束为 NULL：</p>
+<pre><code class="language-cpp">ConditionTruthVal AllocFailed = CMgr.isNull(state, I.getKey());
+if (AllocFailed.isConstrainedTrue())
+  state = state-&gt;remove&lt;RegionState&gt;(I.getKey());
+</code></pre>
+<p>因此：</p>
+<ul>
+<li><code>p == NULL</code> 路径：分配失败，从 <code>RegionState</code> 删除，不存在待释放资源。</li>
+<li><code>p != NULL</code> 路径：保持 <code>Allocated</code>，以后可能报告泄漏。</li>
+</ul>
+<p>这使 checker 能区分不同可行路径，而不是只在语法层面查找 <code>malloc/free</code> 是否配对。</p>
+<h2 id="section-10">8. free 的状态转移<a class="anchor" href="#section-10" aria-label="链接到本节">#</a></h2>
+<p><code>free(p)</code> 最终由 <code>FreeMemAux()</code> 处理。它会先检查：</p>
+<ul>
+<li><code>free(NULL)</code>；</li>
+<li>是否释放栈、全局或 <code>alloca</code> 内存；</li>
+<li>是否 double free；</li>
+<li>分配族和释放族是否匹配；</li>
+<li>是否释放了带偏移的地址。</li>
+</ul>
+<p>正常 <code>free()</code> 后，在 <code>MallocChecker.cpp:2073</code> 将状态设为：</p>
+<pre><code class="language-cpp">return State-&gt;set&lt;RegionState&gt;(
+    SymBase, RefState::getReleased(Family, ParentExpr));
+</code></pre>
+<p>状态转换为：</p>
+<pre><code class="language-text">Allocated(AF_Malloc) --free(p)--&gt; Released(AF_Malloc)
+</code></pre>
+<p>如果某个函数通过 <code>ownership_holds</code> 等语义接管了资源，则状态变为 <code>Relinquished</code>。<code>Released</code> 和 <code>Relinquished</code> 状态成为 dead 时都不会报告泄漏。</p>
+<h2 id="section-11">9. Dead symbol 与泄漏判定<a class="anchor" href="#section-11" aria-label="链接到本节">#</a></h2>
+<p>这里的 dead 不是“对象已经释放”，而是：</p>
+<blockquote>
+<p>该符号已经不再影响后续执行，并且不能从 Store、环境或其他活跃符号到达。</p>
+</blockquote>
+<p>例如：</p>
+<pre><code class="language-c">void f(void) {
+    char *p = malloc(32);
+    p = NULL;
+    do_something();
+}
+</code></pre>
+<p>当 <code>p</code> 被覆盖后，原堆符号可能立即成为 dead。因此 checker 不必等到函数结束就能发现泄漏。</p>
+<p>核心实现位于 <code>MallocChecker.cpp:2801</code>：</p>
+<pre><code class="language-cpp">for (RegionStateTy::iterator I = RS.begin(), E = RS.end(); I != E; ++I) {
+  if (SymReaper.isDead(I-&gt;first)) {
+    if (I-&gt;second.isAllocated() ||
+        I-&gt;second.isAllocatedOfSizeZero())
+      Errors.push_back(I-&gt;first);
+
+    RS = F.remove(RS, I-&gt;first);
+  }
+}
+</code></pre>
+<p>逻辑流程如下：</p>
+<pre><code class="language-text">遍历 RegionState 中的内存符号
+    |
+    +-- 符号仍 live：继续跟踪
+    |
+    `-- 符号 dead
+            |
+            +-- Allocated / AllocatedOfSizeZero：加入泄漏集合
+            |
+            `-- Released / Relinquished / Escaped：清理状态，不报告
+</code></pre>
+<p>随后创建非致命错误节点：</p>
+<pre><code class="language-cpp">static CheckerProgramPointTag Tag(&quot;MallocChecker&quot;, &quot;DeadSymbolsLeak&quot;);
+N = C.generateNonFatalErrorNode(C.getState(), &amp;Tag);
+</code></pre>
+<p>并逐个调用：</p>
+<pre><code class="language-cpp">HandleLeak(Sym, N, C);
+</code></pre>
+<p>使用 <code>generateNonFatalErrorNode</code> 表示发现泄漏后不会把路径变成 sink，分析器仍可继续查找其他问题。</p>
+<h2 id="section-12">10. Pointer escape 与误报控制<a class="anchor" href="#section-12" aria-label="链接到本节">#</a></h2>
+<p>考虑：</p>
+<pre><code class="language-c">void consume(void *);
+
+void f(void) {
+    char *p = malloc(32);
+    consume(p);
+}
+</code></pre>
+<p>如果 <code>consume()</code> 的实现不可见，CSA 无法证明它没有保存或释放 <code>p</code>。为避免误报，<code>checkPointerEscapeAux()</code> 会将对象标记为 <code>Escaped</code>：</p>
+<pre><code class="language-cpp">if (const RefState *RS = State-&gt;get&lt;RegionState&gt;(sym))
+  if (RS-&gt;isAllocated() || RS-&gt;isAllocatedOfSizeZero())
+    State = State-&gt;set&lt;RegionState&gt;(sym, RefState::getEscaped(RS));
+</code></pre>
+<p>状态转换为：</p>
+<pre><code class="language-text">Allocated --传入可能接管或释放资源的未知调用--&gt; Escaped
+</code></pre>
+<p>该对象以后成为 dead 时不会报告泄漏。这是一种保守策略：可以减少误报，但未知函数实际上没有释放内存时可能造成漏报。</p>
+<p>Checker 会针对已知系统函数、明确建模的函数、ownership attribute、C++ 和 Objective-C 调用等进行额外判断，并不是所有函数调用都会无条件使指针 escape。</p>
+<h2 id="section-13">11. realloc 的特殊处理<a class="anchor" href="#section-13" aria-label="链接到本节">#</a></h2>
+<p><code>realloc</code> 的所有权语义取决于返回值：</p>
+<ul>
+<li>成功：旧对象释放，返回新对象。</li>
+<li>失败：普通 <code>realloc</code> 返回 NULL，旧对象仍有效。</li>
+<li>某些变体可能在失败时也释放旧对象。</li>
+</ul>
+<p>因此 checker 使用：</p>
+<pre><code class="language-cpp">REGISTER_MAP_WITH_PROGRAMSTATE(ReallocPairs, SymbolRef, ReallocPair)
+</code></pre>
+<p>记录：</p>
+<pre><code class="language-text">新返回值符号 -&gt; 旧分配符号 + 失败时所有权策略
+</code></pre>
+<p>在 <code>evalAssume()</code> 得知 <code>realloc</code> 返回 NULL 后，会根据策略：</p>
+<ul>
+<li>将旧符号从 <code>Released</code> 恢复为 <code>Allocated</code>；</li>
+<li>保持释放；</li>
+<li>或停止跟踪。</li>
+</ul>
+<p>典型错误是：</p>
+<pre><code class="language-c">p = realloc(p, 100);
+</code></pre>
+<p>如果 <code>realloc</code> 失败，原指针被覆盖，旧对象恢复为 <code>Allocated</code> 后又成为 dead，最终由 <code>checkDeadSymbols()</code> 报告泄漏。</p>
+<p>更安全的写法是：</p>
+<pre><code class="language-c">void *tmp = realloc(p, 100);
+if (tmp)
+    p = tmp;
+</code></pre>
+<p>失败路径上原 <code>p</code> 仍可访问，因此不会因 <code>realloc</code> 失败立即泄漏。</p>
+<h2 id="section-14">12. 分配点定位与报告去重<a class="anchor" href="#section-14" aria-label="链接到本节">#</a></h2>
+<p>泄漏被发现的位置可能是 <code>return</code>、函数右花括号、指针覆盖点或最后一次使用后的清理点。为了告诉用户真正需要修改的位置，<code>HandleLeak()</code> 会调用 <code>getAllocationSite()</code>。</p>
+<p>该函数位于 <code>MallocChecker.cpp:2695</code>，从泄漏节点沿 ExplodedGraph 的前驱反向遍历：</p>
+<pre><code class="language-cpp">while (N) {
+  ProgramStateRef State = N-&gt;getState();
+  if (!State-&gt;get&lt;RegionState&gt;(Sym))
+    break;
+
+  ...
+  AllocNode = N;
+  N = N-&gt;pred_empty() ? nullptr : *(N-&gt;pred_begin());
+}
+</code></pre>
+<p>当 <code>RegionState</code> 中第一次不再存在该符号时，就到达了符号开始被跟踪的边界，即分配位置附近。</p>
+<p>函数还会检查 Store binding，尝试找到指向该符号的变量或字段：</p>
+<pre><code class="language-cpp">SVal Val = State-&gt;getSVal(MR);
+if (Val.getAsLocSymbol() == Sym)
+  ReferenceRegion = MR;
+</code></pre>
+<p>因此报告可以从：</p>
+<pre><code class="language-text">Potential memory leak
+</code></pre>
+<p>提升为：</p>
+<pre><code class="language-text">Potential leak of memory pointed to by &#39;p&#39;
+</code></pre>
+<p><code>HandleLeak()</code> 使用分配位置作为报告去重位置。这使同一分配点沿多条相似路径发生泄漏时，通常只保留一条代表性报告。</p>
+<h2 id="section-15">13. PathSensitiveBugReport 的生成<a class="anchor" href="#section-15" aria-label="链接到本节">#</a></h2>
+<p><code>HandleLeak()</code> 位于 <code>MallocChecker.cpp:2736</code>。它首先排除未启用的报告类型以及 <code>alloca</code>：</p>
+<pre><code class="language-cpp">if (!ChecksEnabled[CK_MallocChecker] &amp;&amp;
+    !ChecksEnabled[CK_NewDeleteLeaksChecker])
+  return;
+
+if (Family == AF_Alloca)
+  return;
+</code></pre>
+<p>然后创建泄漏类型：</p>
+<pre><code class="language-cpp">new BugType(CheckNames[*CheckKind],
+            &quot;Memory leak&quot;,
+            categories::MemoryError,
+            /*SuppressOnSink=*/true);
+</code></pre>
+<p><code>SuppressOnSink=true</code> 表示，如果路径被更高优先级错误或 <code>exit/assert/__noreturn</code> 等 sink 后支配，则不再报告泄漏。</p>
+<p>最终创建路径敏感报告：</p>
+<pre><code class="language-cpp">auto R = std::make_unique&lt;PathSensitiveBugReport&gt;(
+    *BT_Leak[*CheckKind], os.str(), N, LocUsedForUniqueing,
+    AllocNode-&gt;getLocationContext()-&gt;getDecl());
+
+R-&gt;markInteresting(Sym);
+R-&gt;addVisitor&lt;MallocBugVisitor&gt;(Sym, true);
+R-&gt;addVisitor&lt;NoOwnershipChangeVisitor&gt;(Sym, this);
+C.emitReport(std::move(R));
+</code></pre>
+<h3 id="section-16">13.1 MallocBugVisitor<a class="anchor" href="#section-16" aria-label="链接到本节">#</a></h3>
+<p><code>MallocBugVisitor</code> 沿报告路径比较相邻节点的 <code>RegionState</code>，识别：</p>
+<pre><code class="language-text">未跟踪 -&gt; Allocated
+Allocated -&gt; Released
+Allocated -&gt; Relinquished
+Released -&gt; Allocated       // 例如 realloc 失败恢复
+</code></pre>
+<p>从而生成类似以下路径说明：</p>
+<pre><code class="language-text">Memory is allocated
+Assuming &#39;p&#39; is non-null
+Taking false branch
+Potential leak of memory pointed to by &#39;p&#39;
+</code></pre>
+<h3 id="section-17">13.2 NoOwnershipChangeVisitor<a class="anchor" href="#section-17" aria-label="链接到本节">#</a></h3>
+<p>该 visitor 用于解释：指针虽然传入了被内联分析的函数，但函数既没有释放内存，也没有保存指针供以后释放。</p>
+<p>对应说明类似：</p>
+<pre><code class="language-text">Returning without deallocating memory or storing the pointer
+for later deallocation
+</code></pre>
+<p>它不参与泄漏的核心判定，只用于改善诊断的可理解性。</p>
+<h2 id="section-18">14. 完整路径示例<a class="anchor" href="#section-18" aria-label="链接到本节">#</a></h2>
+<pre><code class="language-c">void example(int flag) {
+    char *p = malloc(16);
+
+    if (!p)
+        return;
+
+    if (flag)
+        free(p);
+}
+</code></pre>
+<p>状态演化如下：</p>
+<pre><code class="language-text">malloc(16)
+    |
+    v
+RegionState[$1] = Allocated
+    |
+    +-- p == NULL
+    |      |
+    |      v
+    |   evalAssume 删除 $1
+    |      |
+    |      `-- return：无泄漏
+    |
+    `-- p != NULL
+           |
+           +-- flag != 0
+           |      |
+           |      v
+           |   free(p)
+           |   RegionState[$1] = Released
+           |      |
+           |      `-- $1 dead：不报告
+           |
+           `-- flag == 0
+                  |
+                  `-- $1 dead 且仍为 Allocated
+                         |
+                         v
+                    HandleLeak($1)
+</code></pre>
+<p>所以 <code>unix.Malloc</code> 报告的是一条特定可行路径上的潜在泄漏，并不表示函数每次执行都一定泄漏。</p>
+<h2 id="section-19">15. 总体调用链<a class="anchor" href="#section-19" aria-label="链接到本节">#</a></h2>
+<p>分配建模链路：</p>
+<pre><code class="language-text">checkPostCall
+  -&gt; checkBasicAlloc
+  -&gt; MallocMemAux
+  -&gt; MallocUpdateRefState
+  -&gt; RegionState[Sym] = Allocated
+</code></pre>
+<p>释放建模链路：</p>
+<pre><code class="language-text">checkPostCall
+  -&gt; checkFree
+  -&gt; FreeMemAux
+  -&gt; RegionState[Sym] = Released
+</code></pre>
+<p>泄漏检测与报告链路：</p>
+<pre><code class="language-text">SymbolReaper
+  -&gt; checkDeadSymbols
+  -&gt; isDead(Sym) &amp;&amp; isAllocated()
+  -&gt; HandleLeak
+  -&gt; getAllocationSite
+  -&gt; PathSensitiveBugReport
+  -&gt; MallocBugVisitor
+  -&gt; emitReport
+</code></pre>
+<p>整体原理可以概括为：</p>
+<pre><code class="language-text">CallEvent 建模
+      |
+      v
+Symbolic heap object
+      |
+      v
+RegionState 所有权状态机
+      |
+      +-- 约束求解：NULL、分支、realloc 成败
+      +-- PointerEscape：未知代码是否可能接管资源
+      +-- SymbolReaper：对象是否已经不可达
+      |
+      v
+Allocated + Dead
+      |
+      v
+PathSensitiveBugReport
+</code></pre>
+<h2 id="section-20">16. 分析边界<a class="anchor" href="#section-20" aria-label="链接到本节">#</a></h2>
+<p><code>unix.Malloc</code> 是有限状态机、符号执行和可达性分析的结合，但不是完整的全程序内存证明系统，主要边界包括：</p>
+<ul>
+<li>未知函数可能使对象变为 <code>Escaped</code>，从而产生漏报。</li>
+<li>检测精度依赖 CSA 的别名分析、Store 模型和符号可达性。</li>
+<li>路径爆炸受到分析预算、循环展开次数等限制。</li>
+<li>报告使用 <code>Potential leak</code>，表示存在一条分析器认为可行的泄漏路径。</li>
+<li>按分配点去重可能隐藏同一分配点的其他泄漏路径。</li>
+<li>被 sink 后支配的路径会主动抑制泄漏报告。</li>
+</ul>
+<h2 id="section-21">17. 关键源码索引<a class="anchor" href="#section-21" aria-label="链接到本节">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>内容</th>
+<th>文件与行号</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>unix.Malloc</code> 定义</td>
+<td><code>clang/include/clang/StaticAnalyzer/Checkers/Checkers.td:526</code></td>
+</tr>
+<tr>
+<td>DynamicMemoryModeling 参数定义</td>
+<td><code>clang/include/clang/StaticAnalyzer/Checkers/Checkers.td:499</code></td>
+</tr>
+<tr>
+<td>Checker 参数读取</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:3610</code></td>
+</tr>
+<tr>
+<td><code>MallocChecker</code> 类</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:298</code></td>
+</tr>
+<tr>
+<td><code>RefState</code> 状态机</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:136</code></td>
+</tr>
+<tr>
+<td>调用后建模入口</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:1474</code></td>
+</tr>
+<tr>
+<td>malloc 符号创建</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:1714</code></td>
+</tr>
+<tr>
+<td>free 状态更新</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:1901</code></td>
+</tr>
+<tr>
+<td>realloc 约束处理</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:3080</code></td>
+</tr>
+<tr>
+<td>pointer escape</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:3305</code></td>
+</tr>
+<tr>
+<td>dead symbol 泄漏判定</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:2801</code></td>
+</tr>
+<tr>
+<td>分配点回溯</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:2695</code></td>
+</tr>
+<tr>
+<td>泄漏报告生成</td>
+<td><code>clang/lib/StaticAnalyzer/Checkers/MallocChecker.cpp:2736</code></td>
+</tr>
+<tr>
+<td>基础测试用例</td>
+<td><code>clang/test/Analysis/malloc.c</code></td>
+</tr>
+</tbody></table>
+</main>
+</div>
+</body>
+</html>
