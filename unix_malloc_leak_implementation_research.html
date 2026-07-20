@@ -184,6 +184,86 @@ void keep_for_later(void *p)
 </ul>
 <p><strong>建议：</strong>只有项目确实一致地使用这些属性描述自定义 allocator/deallocator 时才开启。该选项在 Clang 15.0.4 中标记为 <code>InAlpha</code>。</p>
 
+<h3>标准 <code>malloc</code> 是否使用 <code>ownership_returns(malloc)</code></h3>
+<p><strong>不需要，也不是通过该属性识别。</strong>Clang 15.0.4 的 <code>MallocChecker</code> 内置了标准分配、释放和重分配函数的名称与参数数量映射：</p>
+<pre><code class="language-cpp">CallDescriptionMap&lt;CheckFn&gt; AllocatingMemFnMap{
+    {{"malloc", 1}, &amp;MallocChecker::checkBasicAlloc},
+    {{"calloc", 2}, &amp;MallocChecker::checkCalloc},
+    {{"valloc", 1}, &amp;MallocChecker::checkBasicAlloc},
+    ...
+};
+
+const CallDescriptionMap&lt;CheckFn&gt; FreeingMemFnMap{
+    {{"free", 1}, &amp;MallocChecker::checkFree},
+    ...
+};
+</code></pre>
+<p>因此系统头文件即使只声明：</p>
+<pre><code class="language-c">void *malloc(size_t size);
+void free(void *ptr);
+</code></pre>
+<p><code>unix.Malloc</code> 仍会直接将 <code>malloc</code> 返回值建模为 <code>AF_Malloc</code> 分配对象，并将 <code>free</code> 建模为对应释放操作。这条内置路径不依赖 <code>Optimistic=true</code>。</p>
+
+<h3><code>__attribute__((malloc))</code> 与 ownership attributes 的区别</h3>
+<p>系统库声明中可能出现普通的 <code>malloc</code> 属性，但它和 CSA 的 <code>ownership_returns(malloc)</code> 不是同一种语义：</p>
+<table>
+<thead><tr><th>属性</th><th>消费者与用途</th><th>是否表达释放协议</th></tr></thead>
+<tbody>
+<tr><td><code>__attribute__((malloc))</code></td><td>通用 GCC/Clang 函数属性，主要告诉编译器返回的新内存不与调用前可达对象产生别名，用于优化及部分静态诊断。</td><td>否。它本身不描述必须使用哪个函数释放。</td></tr>
+<tr><td><code>ownership_returns(malloc)</code></td><td>供 CSA ownership 模型使用，表示自定义函数返回一个属于 <code>malloc/free</code> 分配族的资源。</td><td>是，返回值应按 <code>AF_Malloc</code> 规则管理。</td></tr>
+<tr><td><code>ownership_takes(malloc, N)</code></td><td>表示函数取得第 N 个参数，并在模型中完成释放。</td><td>是，对应状态通常转为 <code>Released</code>。</td></tr>
+<tr><td><code>ownership_holds(malloc, N)</code></td><td>表示函数接管第 N 个参数的后续释放责任。</td><td>是，对应状态转为 <code>Relinquished</code>。</td></tr>
+</tbody>
+</table>
+<p>例如，一个系统声明可能使用普通属性：</p>
+<pre><code class="language-c">void *malloc(size_t size)
+    __attribute__((malloc, alloc_size(1)));
+</code></pre>
+<p>这里的 <code>malloc</code> 属性不等于：</p>
+<pre><code class="language-c">void *custom_alloc(size_t size)
+    __attribute__((ownership_returns(malloc)));
+</code></pre>
+
+<h3>ownership attributes 的实际使用范围</h3>
+<p>在当前 LLVM/Clang 15.0.4 源码树中，<code>ownership_returns(malloc)</code> 的直接使用主要出现在 analyzer 测试和说明文档中，用于演示用户自定义内存 API；标准 C 库 <code>malloc</code> 不依赖它。典型用法如下：</p>
+<pre><code class="language-c">void *pool_alloc(size_t size)
+    __attribute__((ownership_returns(malloc)));
+
+void pool_release(void *ptr)
+    __attribute__((ownership_takes(malloc, 1)));
+
+void pool_keep(void *ptr)
+    __attribute__((ownership_holds(malloc, 1)));
+</code></pre>
+<p>启用 <code>unix.DynamicMemoryModeling:Optimistic=true</code> 后，属性处理链路为：</p>
+<pre><code class="language-text">checkPostCall
+  -&gt; checkOwnershipAttr
+       -&gt; OwnershipAttr::Returns
+       |    -&gt; MallocMemReturnsAttr
+       |    -&gt; RegionState[return symbol] = Allocated(AF_Malloc)
+       |
+       -&gt; OwnershipAttr::Takes / Holds
+            -&gt; FreeMemAttr
+            -&gt; Released / Relinquished
+</code></pre>
+<p><code>MallocMemReturnsAttr()</code> 还会验证属性的资源模块名必须是 <code>malloc</code>：</p>
+<pre><code class="language-cpp">if (Att-&gt;getModule()-&gt;getName() != "malloc")
+  return nullptr;
+</code></pre>
+<p>所以 <code>malloc</code> 在 <code>ownership_returns(malloc)</code> 中表示的是一组所有权协议或 allocation family，而不是“调用标准库的 <code>malloc()</code> 函数”。</p>
+
+<h3>属性中的可选参数</h3>
+<p><code>ownership_returns(malloc)</code> 可以不指定大小参数，也可以指定哪个实参代表分配大小：</p>
+<pre><code class="language-c">// 分配大小未知，仍跟踪所有权状态
+void *custom_alloc(size_t size)
+    __attribute__((ownership_returns(malloc)));
+
+// 第 1 个参数作为动态区域大小
+void *custom_alloc_with_extent(size_t size)
+    __attribute__((ownership_returns(malloc, 1)));
+</code></pre>
+<p>指定参数后，<code>MallocMemReturnsAttr()</code> 会把对应实参传给 <code>MallocMemAux()</code>，从而同时建立所有权状态和 DynamicExtent；不指定时则使用 <code>UnknownVal()</code> 作为大小，但泄漏跟踪仍然有效。</p>
+
 <h3>命令行配置方式</h3>
 <p><strong>直接调用 analyzer 的 cc1 接口：</strong></p>
 <pre><code class="language-bash">clang -cc1 source.c \
